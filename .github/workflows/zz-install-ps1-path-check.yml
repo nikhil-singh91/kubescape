@@ -19,10 +19,10 @@ jobs:
       - name: Compare master and branch install.ps1
         run: |
           Invoke-WebRequest https://raw.githubusercontent.com/kubescape/kubescape/master/install.ps1 -OutFile master.ps1 -UseBasicParsing
-          function Reset-UserPath([bool]$present = $true) {
+          function Reset-UserPath([bool]$present = $true, [string]$value = '%USERPROFILE%\ks-test-tools;C:\ks-test-existing', $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString) {
             $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
             if ($present) {
-              $k.SetValue('Path', '%USERPROFILE%\ks-test-tools;C:\ks-test-existing', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+              $k.SetValue('Path', $value, $kind)
             } else {
               $k.DeleteValue('Path', $false)
             }
@@ -43,4 +43,10 @@ jobs:
             Reset-UserPath $false
             & ".\$script" -v v4.0.21 -y | Out-Null
             Show-UserPath "$script with no user Path"
+            Reset-UserPath $true '%USERPROFILE%\.kubescape;C:\ks-test-existing' ([Microsoft.Win32.RegistryValueKind]::String)
+            & ".\$script" -v v4.0.21 -y | Out-Null
+            Show-UserPath "$script REG_SZ with literal %USERPROFILE%\.kubescape"
+            Reset-UserPath $true '%USERPROFILE%\.kubescape;C:\ks-test-existing'
+            & ".\$script" -v v4.0.21 -y | Out-Null
+            Show-UserPath "$script REG_EXPAND_SZ with %USERPROFILE%\.kubescape"
           }

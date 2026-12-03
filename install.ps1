@@ -253,8 +253,15 @@ $envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
 $currentPath = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 $pathKind = if ($null -ne $envKey.GetValue('Path')) { $envKey.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
 $normalizedBaseDir = $BASE_DIR.TrimEnd('\')
+# Windows expands %VAR% references only in a REG_EXPAND_SZ Path, so compare
+# against expanded entries only in that case.
+$expandEntries = $pathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString
 $pathList = if ([string]::IsNullOrEmpty($currentPath)) { @() } else {
-    $currentPath -split ';' | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Trim()).TrimEnd('\') }
+    $currentPath -split ';' | Where-Object { $_ } | ForEach-Object {
+        $entry = $_.Trim()
+        if ($expandEntries) { $entry = [Environment]::ExpandEnvironmentVariables($entry) }
+        $entry.TrimEnd('\')
+    }
 }
 
 if ($normalizedBaseDir -notin $pathList) {
