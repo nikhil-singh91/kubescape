@@ -243,11 +243,18 @@ try {
 }
 
 
-# Update user PATH if needed
-$currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
+# Update user PATH if needed.
+# Read and write HKCU\Environment\Path directly. The user Path is usually
+# REG_EXPAND_SZ with entries such as %USERPROFILE%\AppData\Local\Microsoft\WindowsApps.
+# [Environment]::GetEnvironmentVariable expands those references and
+# SetEnvironmentVariable always writes REG_SZ, so a round trip through them
+# replaces every %VAR% entry with its current value for good.
+$envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+$currentPath = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+$pathKind = if ($null -ne $envKey.GetValue('Path')) { $envKey.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
 $normalizedBaseDir = $BASE_DIR.TrimEnd('\')
 $pathList = if ([string]::IsNullOrEmpty($currentPath)) { @() } else {
-    $currentPath -split ';' | Where-Object { $_ } | ForEach-Object { $_.Trim().TrimEnd('\') }
+    $currentPath -split ';' | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Trim()).TrimEnd('\') }
 }
 
 if ($normalizedBaseDir -notin $pathList) {
@@ -272,7 +279,12 @@ if ($normalizedBaseDir -notin $pathList) {
         } else {
             "$currentPath;$BASE_DIR"
         }
-        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+        $envKey.SetValue('Path', $newPath, $pathKind)
+        # Writing the registry value does not notify running programs. Setting a
+        # user variable through .NET broadcasts WM_SETTINGCHANGE, so new shells
+        # started from Explorer pick up the new Path; removing a variable that
+        # does not exist changes nothing else.
+        [Environment]::SetEnvironmentVariable("KUBESCAPE_INSTALL_PATH_REFRESH", $null, "User")
         $env:Path = if ([string]::IsNullOrEmpty($env:Path)) {
             $BASE_DIR
         } else {
