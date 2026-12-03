@@ -1,0 +1,46 @@
+name: install.ps1 user Path check
+on:
+  push:
+    branches: [test/install-ps1-windows]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, powershell]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare master and branch install.ps1
+        run: |
+          Invoke-WebRequest https://raw.githubusercontent.com/kubescape/kubescape/master/install.ps1 -OutFile master.ps1 -UseBasicParsing
+          function Reset-UserPath([bool]$present = $true) {
+            $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+            if ($present) {
+              $k.SetValue('Path', '%USERPROFILE%\ks-test-tools;C:\ks-test-existing', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            } else {
+              $k.DeleteValue('Path', $false)
+            }
+            Remove-Item -Recurse -Force "$env:USERPROFILE\.kubescape" -ErrorAction SilentlyContinue
+          }
+          function Show-UserPath([string]$label) {
+            $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+            $raw = $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            Write-Host ("RESULT {0} | kind={1} | raw={2}" -f $label, $k.GetValueKind('Path'), $raw)
+          }
+          foreach ($script in @('master.ps1', 'install.ps1')) {
+            Reset-UserPath
+            Show-UserPath "$script before"
+            & ".\$script" -v v4.0.21 -y | Out-Null
+            Show-UserPath "$script after first run"
+            & ".\$script" -v v4.0.21 -y | Out-Null
+            Show-UserPath "$script after second run"
+            Reset-UserPath $false
+            & ".\$script" -v v4.0.21 -y | Out-Null
+            Show-UserPath "$script with no user Path"
+          }
