@@ -253,15 +253,16 @@ $envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
 $currentPath = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 $pathKind = if ($null -ne $envKey.GetValue('Path')) { $envKey.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
 $normalizedBaseDir = $BASE_DIR.TrimEnd('\')
-# Windows expands %VAR% references only in a REG_EXPAND_SZ Path, so compare
-# against expanded entries only in that case.
-$expandEntries = $pathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString
-$pathList = if ([string]::IsNullOrEmpty($currentPath)) { @() } else {
-    $currentPath -split ';' | Where-Object { $_ } | ForEach-Object {
-        $entry = $_.Trim()
-        if ($expandEntries) { $entry = [Environment]::ExpandEnvironmentVariables($entry) }
-        $entry.TrimEnd('\')
-    }
+# Windows expands %VAR% references only in a REG_EXPAND_SZ Path. Expand the
+# whole value before splitting it, as Windows does, so a variable that holds
+# several directories is compared entry by entry.
+$expandedPath = if ($pathKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+    [Environment]::ExpandEnvironmentVariables($currentPath)
+} else {
+    $currentPath
+}
+$pathList = if ([string]::IsNullOrEmpty($expandedPath)) { @() } else {
+    $expandedPath -split ';' | Where-Object { $_ } | ForEach-Object { $_.Trim().TrimEnd('\') }
 }
 
 if ($normalizedBaseDir -notin $pathList) {
@@ -303,6 +304,7 @@ if ($normalizedBaseDir -notin $pathList) {
         Write-Host "Remember to add $BASE_DIR to your PATH manually or rerun with -y" -ForegroundColor Yellow
     }
 }
+$envKey.Dispose()
 
 Write-Host "`nFinished Installation." -ForegroundColor Green
 

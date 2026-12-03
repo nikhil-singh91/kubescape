@@ -19,34 +19,40 @@ jobs:
       - name: Compare master and branch install.ps1
         run: |
           Invoke-WebRequest https://raw.githubusercontent.com/kubescape/kubescape/master/install.ps1 -OutFile master.ps1 -UseBasicParsing
-          function Reset-UserPath([bool]$present = $true, [string]$value = '%USERPROFILE%\ks-test-tools;C:\ks-test-existing', $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+          $ExpandKind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+          $StringKind = [Microsoft.Win32.RegistryValueKind]::String
+          $home_ = $env:USERPROFILE
+          $cases = @(
+            @{ name = 'expand, %USERPROFILE% entry';             value = '%USERPROFILE%\ks-test-tools;C:\ks-test-existing'; kind = $ExpandKind; multi = $null },
+            @{ name = 'no user Path';                             value = $null; kind = $null; multi = $null },
+            @{ name = 'REG_SZ, literal %USERPROFILE%\.kubescape'; value = '%USERPROFILE%\.kubescape;C:\ks-test-existing'; kind = $StringKind; multi = $null },
+            @{ name = 'expand, %USERPROFILE%\.kubescape';        value = '%USERPROFILE%\.kubescape;C:\ks-test-existing'; kind = $ExpandKind; multi = $null },
+            @{ name = 'expand, multi-dir var holding .kubescape'; value = '%KS_TEST_MULTI%;C:\ks-test-existing'; kind = $ExpandKind; multi = "C:\ks-tools;$home_\.kubescape" },
+            @{ name = 'expand, multi-dir var without .kubescape'; value = '%KS_TEST_MULTI%;C:\ks-test-existing'; kind = $ExpandKind; multi = 'C:\ks-tools;C:\ks-other' },
+            @{ name = 'REG_SZ, absolute with trailing backslash'; value = "C:\ks-test-existing;$home_\.kubescape\"; kind = $StringKind; multi = $null },
+            @{ name = 'expand, different letter case';            value = "C:\ks-test-existing;$($home_.ToUpper())\.KUBESCAPE"; kind = $ExpandKind; multi = $null }
+          )
+          function Set-Case($c) {
             $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-            if ($present) {
-              $k.SetValue('Path', $value, $kind)
-            } else {
-              $k.DeleteValue('Path', $false)
-            }
-            Remove-Item -Recurse -Force "$env:USERPROFILE\.kubescape" -ErrorAction SilentlyContinue
+            if ($null -eq $c.value) { $k.DeleteValue('Path', $false) } else { $k.SetValue('Path', $c.value, $c.kind) }
+            if ($c.multi) { $k.SetValue('KS_TEST_MULTI', $c.multi, $StringKind); $env:KS_TEST_MULTI = $c.multi }
+            else { $k.DeleteValue('KS_TEST_MULTI', $false); Remove-Item Env:KS_TEST_MULTI -ErrorAction SilentlyContinue }
+            $k.Dispose()
+            Remove-Item -Recurse -Force "$home_\.kubescape" -ErrorAction SilentlyContinue
           }
-          function Show-UserPath([string]$label) {
+          function Show($label) {
             $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
             $raw = $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            Write-Host ("RESULT {0} | kind={1} | raw={2}" -f $label, $k.GetValueKind('Path'), $raw)
+            $exe = Test-Path "$home_\.kubescape\kubescape.exe"
+            Write-Host ("RESULT {0} | kind={1} | exe={2} | raw={3}" -f $label, $k.GetValueKind('Path'), $exe, $raw.Replace($home_, '~'))
+            $k.Dispose()
           }
           foreach ($script in @('master.ps1', 'install.ps1')) {
-            Reset-UserPath
-            Show-UserPath "$script before"
-            & ".\$script" -v v4.0.21 -y | Out-Null
-            Show-UserPath "$script after first run"
-            & ".\$script" -v v4.0.21 -y | Out-Null
-            Show-UserPath "$script after second run"
-            Reset-UserPath $false
-            & ".\$script" -v v4.0.21 -y | Out-Null
-            Show-UserPath "$script with no user Path"
-            Reset-UserPath $true '%USERPROFILE%\.kubescape;C:\ks-test-existing' ([Microsoft.Win32.RegistryValueKind]::String)
-            & ".\$script" -v v4.0.21 -y | Out-Null
-            Show-UserPath "$script REG_SZ with literal %USERPROFILE%\.kubescape"
-            Reset-UserPath $true '%USERPROFILE%\.kubescape;C:\ks-test-existing'
-            & ".\$script" -v v4.0.21 -y | Out-Null
-            Show-UserPath "$script REG_EXPAND_SZ with %USERPROFILE%\.kubescape"
+            foreach ($c in $cases) {
+              Set-Case $c
+              & ".\$script" -v v4.0.21 -y | Out-Null
+              Show "$script | $($c.name) | run 1"
+              & ".\$script" -v v4.0.21 -y | Out-Null
+              Show "$script | $($c.name) | run 2"
+            }
           }
