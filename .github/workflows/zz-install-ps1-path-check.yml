@@ -18,25 +18,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compare master and branch install.ps1
         run: |
+          Write-Host ("RESULT shell | PSVersion={0}" -f $PSVersionTable.PSVersion)
           Invoke-WebRequest https://raw.githubusercontent.com/kubescape/kubescape/master/install.ps1 -OutFile master.ps1 -UseBasicParsing
           $ExpandKind = [Microsoft.Win32.RegistryValueKind]::ExpandString
           $StringKind = [Microsoft.Win32.RegistryValueKind]::String
           $home_ = $env:USERPROFILE
+          $multiWith = "C:\ks-tools;$home_\.kubescape"
           $cases = @(
-            @{ name = 'expand, %USERPROFILE% entry';             value = '%USERPROFILE%\ks-test-tools;C:\ks-test-existing'; kind = $ExpandKind; multi = $null },
-            @{ name = 'no user Path';                             value = $null; kind = $null; multi = $null },
-            @{ name = 'REG_SZ, literal %USERPROFILE%\.kubescape'; value = '%USERPROFILE%\.kubescape;C:\ks-test-existing'; kind = $StringKind; multi = $null },
-            @{ name = 'expand, %USERPROFILE%\.kubescape';        value = '%USERPROFILE%\.kubescape;C:\ks-test-existing'; kind = $ExpandKind; multi = $null },
-            @{ name = 'expand, multi-dir var holding .kubescape'; value = '%KS_TEST_MULTI%;C:\ks-test-existing'; kind = $ExpandKind; multi = "C:\ks-tools;$home_\.kubescape" },
-            @{ name = 'expand, multi-dir var without .kubescape'; value = '%KS_TEST_MULTI%;C:\ks-test-existing'; kind = $ExpandKind; multi = 'C:\ks-tools;C:\ks-other' },
-            @{ name = 'REG_SZ, absolute with trailing backslash'; value = "C:\ks-test-existing;$home_\.kubescape\"; kind = $StringKind; multi = $null },
-            @{ name = 'expand, different letter case';            value = "C:\ks-test-existing;$($home_.ToUpper())\.KUBESCAPE"; kind = $ExpandKind; multi = $null }
+            @{ name = 'expand, %USERPROFILE% entry';             value = '%USERPROFILE%\ks-test-tools;C:\ks-test-existing'; kind = $ExpandKind; multi = $null; sentinel = $null },
+            @{ name = 'no user Path';                             value = $null; kind = $null; multi = $null; sentinel = $null },
+            @{ name = 'REG_SZ, literal %USERPROFILE%\.kubescape'; value = '%USERPROFILE%\.kubescape;C:\ks-test-existing'; kind = $StringKind; multi = $null; sentinel = $null },
+            @{ name = 'expand, %USERPROFILE%\.kubescape';        value = '%USERPROFILE%\.kubescape;C:\ks-test-existing'; kind = $ExpandKind; multi = $null; sentinel = $null },
+            @{ name = 'expand, %KS_TEST_MULTI% = C:\ks-tools;<profile>\.kubescape'; value = '%KS_TEST_MULTI%;C:\ks-test-existing'; kind = $ExpandKind; multi = $multiWith; sentinel = $null },
+            @{ name = 'expand, %KS_TEST_MULTI% = C:\ks-tools;C:\ks-other';          value = '%KS_TEST_MULTI%;C:\ks-test-existing'; kind = $ExpandKind; multi = 'C:\ks-tools;C:\ks-other'; sentinel = $null },
+            @{ name = 'REG_SZ, absolute with trailing backslash'; value = "C:\ks-test-existing;$home_\.kubescape\"; kind = $StringKind; multi = $null; sentinel = $null },
+            @{ name = 'expand, different letter case';            value = "C:\ks-test-existing;$($home_.ToUpper())\.KUBESCAPE"; kind = $ExpandKind; multi = $null; sentinel = $null },
+            @{ name = 'existing KUBESCAPE_INSTALL_PATH_REFRESH=keep-me'; value = 'C:\ks-test-existing'; kind = $ExpandKind; multi = $null; sentinel = 'keep-me' }
           )
           function Set-Case($c) {
             $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
             if ($null -eq $c.value) { $k.DeleteValue('Path', $false) } else { $k.SetValue('Path', $c.value, $c.kind) }
             if ($c.multi) { $k.SetValue('KS_TEST_MULTI', $c.multi, $StringKind); $env:KS_TEST_MULTI = $c.multi }
             else { $k.DeleteValue('KS_TEST_MULTI', $false); Remove-Item Env:KS_TEST_MULTI -ErrorAction SilentlyContinue }
+            if ($c.sentinel) { $k.SetValue('KUBESCAPE_INSTALL_PATH_REFRESH', $c.sentinel, $StringKind) }
+            else { $k.DeleteValue('KUBESCAPE_INSTALL_PATH_REFRESH', $false) }
             $k.Dispose()
             Remove-Item -Recurse -Force "$home_\.kubescape" -ErrorAction SilentlyContinue
           }
@@ -44,7 +49,9 @@ jobs:
             $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
             $raw = $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             $exe = Test-Path "$home_\.kubescape\kubescape.exe"
-            Write-Host ("RESULT {0} | kind={1} | exe={2} | raw={3}" -f $label, $k.GetValueKind('Path'), $exe, $raw.Replace($home_, '~'))
+            $names = $k.GetValueNames()
+            $refresh = if ($names -contains 'KUBESCAPE_INSTALL_PATH_REFRESH') { "present('{0}')" -f $k.GetValue('KUBESCAPE_INSTALL_PATH_REFRESH') } else { 'absent' }
+            Write-Host ("RESULT {0} | kind={1} | exe={2} | refreshVar={3} | raw={4}" -f $label, $k.GetValueKind('Path'), $exe, $refresh, $raw.Replace($home_, '~'))
             $k.Dispose()
           }
           foreach ($script in @('master.ps1', 'install.ps1')) {
@@ -55,4 +62,41 @@ jobs:
               & ".\$script" -v v4.0.21 -y | Out-Null
               Show "$script | $($c.name) | run 2"
             }
+          }
+
+          $listener = @'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
+          using System; using System.IO; using System.Windows.Forms; using System.Runtime.InteropServices;
+          public class SettingListener : Form {
+            public string LogPath;
+            protected override void WndProc(ref Message m) {
+              if (m.Msg == 0x1A && m.LParam != IntPtr.Zero) {
+                File.AppendAllText(LogPath, Marshal.PtrToStringUni(m.LParam) + Environment.NewLine);
+              }
+              base.WndProc(ref m);
+            }
+          }
+          "@
+          $f = New-Object SettingListener
+          $f.LogPath = $args[0]
+          $f.ShowInTaskbar = $false
+          $f.Opacity = 0
+          $f.Add_Shown({ Set-Content -Path ($args[0] + '.ready') -Value ready }.GetNewClosure())
+          [System.Windows.Forms.Application]::Run($f)
+          '@
+          Set-Content -Path listener.ps1 -Value ($listener -replace '(?m)^          ', '')
+          foreach ($script in @('master.ps1', 'install.ps1')) {
+            Set-Case $cases[0]
+            $log = Join-Path $PWD "broadcast-$script.log"
+            Remove-Item $log, "$log.ready" -ErrorAction SilentlyContinue
+            $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\listener.ps1", $log -PassThru -WindowStyle Hidden
+            for ($i = 0; $i -lt 60 -and -not (Test-Path "$log.ready"); $i++) { Start-Sleep -Milliseconds 500 }
+            $ready = Test-Path "$log.ready"
+            & ".\$script" -v v4.0.21 -y | Out-Null
+            Start-Sleep -Seconds 3
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            $msgs = if (Test-Path $log) { (Get-Content $log) -join ',' } else { '' }
+            $envCount = if (Test-Path $log) { @(Get-Content $log | Where-Object { $_ -eq 'Environment' }).Count } else { 0 }
+            Write-Host ("RESULT broadcast | {0} | listenerReady={1} | WM_SETTINGCHANGE('Environment') received={2} | all={3}" -f $script, $ready, $envCount, $msgs)
           }
