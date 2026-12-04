@@ -82,7 +82,8 @@ jobs:
           $f.LogPath = $args[0]
           $f.ShowInTaskbar = $false
           $f.Opacity = 0
-          $f.Add_Shown({ Set-Content -Path ($args[0] + '.ready') -Value ready }.GetNewClosure())
+          $readyFile = $args[0] + '.ready'
+          $f.Add_Shown({ Set-Content -Path $readyFile -Value ready }.GetNewClosure())
           [System.Windows.Forms.Application]::Run($f)
           '@
           Set-Content -Path listener.ps1 -Value ($listener -replace '(?m)^          ', '')
