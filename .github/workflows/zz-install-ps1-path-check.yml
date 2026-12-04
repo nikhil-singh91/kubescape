@@ -75,8 +75,9 @@ jobs:
           '@
           Set-Content -Path stub-zero.ps1 -Value (($stubTpl -replace '(?m)^          ', '') -replace 'BODY', 'return IntPtr.Zero;')
           Set-Content -Path stub-throw.ps1 -Value (($stubTpl -replace '(?m)^          ', '') -replace 'BODY', 'throw new InvalidOperationException("stub");')
+          Set-Content -Path normal.ps1 -Value "& (Join-Path `$PSScriptRoot 'install.ps1') -v v4.0.21 -y"
           $warn = 'Could not notify running programs of the PATH change'
-          foreach ($mode in @(@{ n = 'normal'; f = 'install.ps1' }, @{ n = 'SendMessageTimeout returns 0'; f = 'stub-zero.ps1' }, @{ n = 'SendMessageTimeout throws'; f = 'stub-throw.ps1' })) {
+          foreach ($mode in @(@{ n = 'normal'; f = 'normal.ps1' }, @{ n = 'SendMessageTimeout returns 0'; f = 'stub-zero.ps1' }, @{ n = 'SendMessageTimeout throws'; f = 'stub-throw.ps1' })) {
             Set-Case $cases[0]
             $out = & $self -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD $mode.f) *>&1 | Out-String
             $code = $LASTEXITCODE
