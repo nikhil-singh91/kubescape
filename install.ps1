@@ -291,16 +291,22 @@ if ($normalizedBaseDir -notin $pathList) {
         # Writing the registry value does not notify running programs. Broadcast
         # WM_SETTINGCHANGE ("Environment") so new shells started from Explorer
         # pick up the new Path, without changing any other user setting.
+        # SendMessageTimeout returns zero when it fails or times out.
+        $notified = $false
         try {
             if (-not ('KubescapeInstaller.NativeMethods' -as [type])) {
                 Add-Type -Namespace KubescapeInstaller -Name NativeMethods -MemberDefinition @'
-[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 '@
             }
             $broadcastResult = [UIntPtr]::Zero
-            [void][KubescapeInstaller.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 0x2, 5000, [ref]$broadcastResult)
+            $sent = [KubescapeInstaller.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 0x2, 5000, [ref]$broadcastResult)
+            $notified = $sent -ne [IntPtr]::Zero
         } catch {
+            $notified = $false
+        }
+        if (-not $notified) {
             Write-Host "Could not notify running programs of the PATH change. If a new terminal does not find kubescape, sign out and back in." -ForegroundColor Yellow
         }
         $env:Path = if ([string]::IsNullOrEmpty($env:Path)) {

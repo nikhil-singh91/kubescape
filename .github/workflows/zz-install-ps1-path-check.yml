@@ -64,6 +64,26 @@ jobs:
             }
           }
 
+          $self = (Get-Process -Id $PID).Path
+          $stubTpl = @'
+          Add-Type -TypeDefinition @"
+          using System;
+          namespace KubescapeInstaller { public static class NativeMethods {
+            public static IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r) { r = UIntPtr.Zero; BODY } } }
+          "@
+          & (Join-Path $PSScriptRoot 'install.ps1') -v v4.0.21 -y
+          '@
+          Set-Content -Path stub-zero.ps1 -Value (($stubTpl -replace '(?m)^          ', '') -replace 'BODY', 'return IntPtr.Zero;')
+          Set-Content -Path stub-throw.ps1 -Value (($stubTpl -replace '(?m)^          ', '') -replace 'BODY', 'throw new InvalidOperationException("stub");')
+          $warn = 'Could not notify running programs of the PATH change'
+          foreach ($mode in @(@{ n = 'normal'; f = 'install.ps1' }, @{ n = 'SendMessageTimeout returns 0'; f = 'stub-zero.ps1' }, @{ n = 'SendMessageTimeout throws'; f = 'stub-throw.ps1' })) {
+            Set-Case $cases[0]
+            $out = & $self -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD $mode.f) *>&1 | Out-String
+            $code = $LASTEXITCODE
+            $warned = $out.Contains($warn)
+            Show ("notify | {0} | exit={1} | warning={2}" -f $mode.n, $code, $warned)
+          }
+
           $listener = @'
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
