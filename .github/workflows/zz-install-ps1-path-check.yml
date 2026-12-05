@@ -122,3 +122,41 @@ jobs:
             $envCount = if (Test-Path $log) { @(Get-Content $log | Where-Object { $_ -eq 'Environment' }).Count } else { 0 }
             Write-Host ("RESULT broadcast | {0} | listenerReady={1} | WM_SETTINGCHANGE('Environment') received={2} | all={3}" -f $script, $ready, $envCount, $msgs)
           }
+      - name: Profile directory with a percent sign
+        run: |
+          Invoke-WebRequest https://raw.githubusercontent.com/kubescape/kubescape/master/install.ps1 -OutFile master.ps1 -UseBasicParsing
+          $ExpandKind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+          $StringKind = [Microsoft.Win32.RegistryValueKind]::String
+          $realProfile = $env:USERPROFILE
+          $fakeProfile = 'C:\Users\Ada%OS%'
+          New-Item -ItemType Directory -Force -LiteralPath $fakeProfile | Out-Null
+          $cases = @(
+            @{ name = 'no user Path'; value = $null; kind = $null },
+            @{ name = 'expand Path'; value = '%SystemRoot%\ks-test;C:\ks-test-existing'; kind = $ExpandKind },
+            @{ name = 'REG_SZ Path'; value = 'C:\ks-test-existing'; kind = $StringKind }
+          )
+          foreach ($script in @('master.ps1', 'install.ps1')) {
+            foreach ($c in $cases) {
+              $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+              if ($null -eq $c.value) { $k.DeleteValue('Path', $false) } else { $k.SetValue('Path', $c.value, $c.kind) }
+              $k.Dispose()
+              Remove-Item -Recurse -Force -LiteralPath "$fakeProfile\.kubescape" -ErrorAction SilentlyContinue
+              foreach ($run in 1, 2) {
+                $env:USERPROFILE = $fakeProfile
+                try { & ".\$script" -v v4.0.21 -y | Out-Null } finally { $env:USERPROFILE = $realProfile }
+                $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+                $kind = $k.GetValueKind('Path')
+                $raw = $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                $k.Dispose()
+                # What a new logon shell would see: Windows expands a REG_EXPAND_SZ
+                # Path once, with USERPROFILE set to the real profile directory.
+                $env:USERPROFILE = $fakeProfile
+                $seen = if ($kind -eq $ExpandKind) { [Environment]::ExpandEnvironmentVariables($raw) } else { $raw }
+                $env:USERPROFILE = $realProfile
+                $entries = $seen -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
+                $found = $entries -contains "$fakeProfile\.kubescape"
+                $count = @($raw -split ';' | Where-Object { $_ -match 'kubescape' }).Count
+                Write-Host ("RESULT percent | {0} | {1} | run {2} | kind={3} | installDirOnPath={4} | kubescapeEntries={5} | raw={6} | seen={7}" -f $script, $c.name, $run, $kind, $found, $count, $raw, $seen)
+              }
+            }
+          }
