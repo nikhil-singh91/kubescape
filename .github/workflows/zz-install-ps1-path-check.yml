@@ -129,7 +129,7 @@ jobs:
           $StringKind = [Microsoft.Win32.RegistryValueKind]::String
           $realProfile = $env:USERPROFILE
           $fakeProfile = 'C:\Users\Ada%OS%'
-          New-Item -ItemType Directory -Force -LiteralPath $fakeProfile | Out-Null
+          [void][System.IO.Directory]::CreateDirectory($fakeProfile) | Out-Null
           $cases = @(
             @{ name = 'no user Path'; value = $null; kind = $null },
             @{ name = 'expand Path'; value = '%SystemRoot%\ks-test;C:\ks-test-existing'; kind = $ExpandKind },
